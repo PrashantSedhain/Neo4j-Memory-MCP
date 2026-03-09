@@ -44,19 +44,54 @@ NEO4J_READ_ONLY=true
 
 `NEO4J_MEMORY_ALWAYS_STORE=true` keeps the interaction aligned with the paper by returning pointers for tool outputs instead of raw payloads.
 
-## Install
+## Startup guide
 
 ```bash
+cd "/Users/mac1/Documents/Codex Projects/Neo4j-memory-mcp"
+
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e .
+
+cp .env.example .env
 ```
 
-## Run
+Edit `.env` and set your real Neo4j connection values. At minimum:
+
+```env
+NEO4J_URI=bolt://localhost:7687
+NEO4J_USERNAME=neo4j
+NEO4J_PASSWORD=your-password
+NEO4J_DATABASE=neo4j
+NEO4J_READ_ONLY=true
+```
+
+Then start the server:
 
 ```bash
+.venv/bin/uvicorn neo4j_memory_mcp.api.app:app --host 0.0.0.0 --port 8000
+```
+
+If you activate the virtual environment first, the equivalent command is:
+
+```bash
+source .venv/bin/activate
 uvicorn neo4j_memory_mcp.api.app:app --host 0.0.0.0 --port 8000
 ```
+
+You can also start it with the module entrypoint inside the virtual environment:
+
+```bash
+.venv/bin/python -m neo4j_memory_mcp.main
+```
+
+After startup, check:
+
+- Health: `http://localhost:8000/api/health`
+- Schema: `http://localhost:8000/api/schema`
+- MCP transport: `http://localhost:8000/mcp-server/mcp/`
+
+## Endpoints
 
 Endpoints:
 
