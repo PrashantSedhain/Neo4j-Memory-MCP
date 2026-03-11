@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 
 from ..models import HealthResponse, MemoryEntryResponse, MemorySliceRequest, QueryRequest, QueryResponse
 from ..runtime import build_context
@@ -29,8 +29,8 @@ def health() -> HealthResponse:
 
 
 @app.get("/api/schema", response_model=QueryResponse)
-def get_schema() -> QueryResponse:
-    stored = context.mirrored_call("get_schema", context.neo4j.get_schema)
+def get_schema(session_id: str = Header(..., alias="X-Session-Id")) -> QueryResponse:
+    stored = context.mirrored_call(session_id, "get_schema", context.neo4j.get_schema)
     if stored.stored:
         return QueryResponse(
             mode="memory-pointer",
@@ -42,8 +42,12 @@ def get_schema() -> QueryResponse:
 
 
 @app.post("/api/query/read", response_model=QueryResponse)
-def read_query(request: QueryRequest) -> QueryResponse:
+def read_query(
+    request: QueryRequest,
+    session_id: str = Header(..., alias="X-Session-Id"),
+) -> QueryResponse:
     stored = context.mirrored_call(
+        session_id,
         "read_cypher",
         context.neo4j.read_cypher,
         query=request.query,
@@ -60,10 +64,14 @@ def read_query(request: QueryRequest) -> QueryResponse:
 
 
 @app.post("/api/query/write", response_model=QueryResponse)
-def write_query(request: QueryRequest) -> QueryResponse:
+def write_query(
+    request: QueryRequest,
+    session_id: str = Header(..., alias="X-Session-Id"),
+) -> QueryResponse:
     if context.settings.neo4j_read_only:
         raise HTTPException(status_code=403, detail="Write mode is disabled.")
     stored = context.mirrored_call(
+        session_id,
         "write_cypher",
         context.neo4j.write_cypher,
         query=request.query,
@@ -80,13 +88,20 @@ def write_query(request: QueryRequest) -> QueryResponse:
 
 
 @app.get("/api/memory/{memory_path:path}", response_model=MemoryEntryResponse)
-def get_memory(memory_path: str) -> MemoryEntryResponse:
-    return MemoryEntryResponse(memory_path=memory_path, value=context.memory_store.get(memory_path))
+def get_memory(
+    memory_path: str,
+    session_id: str = Header(..., alias="X-Session-Id"),
+) -> MemoryEntryResponse:
+    return MemoryEntryResponse(memory_path=memory_path, value=context.memory_store.get(session_id, memory_path))
 
 
 @app.post("/api/memory/slice", response_model=dict)
-def slice_memory(request: MemorySliceRequest) -> dict:
+def slice_memory(
+    request: MemorySliceRequest,
+    session_id: str = Header(..., alias="X-Session-Id"),
+) -> dict:
     return context.memory_store.slice(
+        session_id,
         request.memory_path,
         offset=request.offset,
         limit=request.limit,

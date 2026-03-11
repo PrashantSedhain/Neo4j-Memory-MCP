@@ -9,6 +9,7 @@ It also follows the shape of the official `neo4j/mcp` server by exposing schema 
 - A FastAPI application with REST endpoints for schema lookup, read queries, write queries, and memory retrieval.
 - A FastMCP server mounted inside the FastAPI app at `/mcp-server/mcp/`.
 - A disk-backed runtime memory store for oversized or always-persisted tool outputs.
+- Session-scoped runtime memory so pointers can only be resolved within the originating session.
 - Mirrored Neo4j tools:
   - `get-schema`
   - `read-cypher`
@@ -43,6 +44,8 @@ NEO4J_READ_ONLY=true
 ```
 
 `NEO4J_MEMORY_ALWAYS_STORE=true` keeps the interaction aligned with the paper by returning pointers for tool outputs instead of raw payloads.
+
+All memory-backed endpoints require a session identifier. For REST calls, send `X-Session-Id` with a value that uses only letters, numbers, `.`, `_`, or `-`.
 
 ## Startup guide
 
@@ -96,20 +99,21 @@ After startup, check:
 Endpoints:
 
 - REST API health: `GET /api/health`
-- REST schema: `GET /api/schema`
-- REST read query: `POST /api/query/read`
-- REST memory fetch: `GET /api/memory/{memory_path}`
+- REST schema: `GET /api/schema` with `X-Session-Id`
+- REST read query: `POST /api/query/read` with `X-Session-Id`
+- REST memory fetch: `GET /api/memory/{memory_path}` with `X-Session-Id`
 - MCP transport: `/mcp-server/mcp/`
 
 ## How the paper maps to this code
 
-1. Input inspection: `MemoryStore.resolve_if_pointer()` detects whether a tool argument is a memory path and resolves it before the underlying function runs.
+1. Input inspection: `MemoryStore.resolve_if_pointer()` detects whether a tool argument is a memory path and resolves it before the underlying function runs, but only inside the current session namespace.
 2. Original tool behavior: `Neo4jService` contains the plain schema and Cypher operations.
 3. Post-processing and memory path return: `AppContext.mirrored_call()` stores results and returns pointer metadata instead of large raw payloads.
-4. Final answer retrieval: `retrieve-final-answer-from-memory` and `GET /api/memory/{memory_path}` return the stored result when explicitly requested.
+4. Final answer retrieval: `retrieve-final-answer-from-memory` and `GET /api/memory/{memory_path}` return the stored result when explicitly requested within the same session that created it.
 
 ## Notes
 
 - The read-only Cypher guard is intentionally conservative and blocks common write, admin, schema, APOC mutation, and `PROFILE` statements.
 - `get-schema` uses `apoc.meta.schema()`, matching the official Neo4j MCP server prerequisite that APOC is installed.
 - For very large list results, `slice-memory-list` lets the client pull back a window without re-running the query.
+- Memory is namespaced per session under the runtime-memory directory, so one session cannot resolve another session's pointers.

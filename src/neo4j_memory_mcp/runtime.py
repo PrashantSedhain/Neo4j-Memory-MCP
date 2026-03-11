@@ -14,10 +14,20 @@ class AppContext:
     memory_store: MemoryStore
     neo4j: Neo4jService
 
-    def mirrored_call(self, tool_name: str, func: Callable[..., Any], **kwargs: Any) -> StoredValue:
-        resolved = {key: self.memory_store.resolve_if_pointer(value) for key, value in kwargs.items()}
+    def mirrored_call(
+        self,
+        session_id: str,
+        tool_name: str,
+        func: Callable[..., Any],
+        **kwargs: Any,
+    ) -> StoredValue:
+        resolved = {
+            key: self.memory_store.resolve_if_pointer(session_id, value)
+            for key, value in kwargs.items()
+        }
         result = func(**resolved)
         return self.memory_store.store(
+            session_id=session_id,
             tool_name=tool_name,
             value=result,
             always_store=self.settings.neo4j_memory_always_store,
