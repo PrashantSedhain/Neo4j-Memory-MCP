@@ -6,14 +6,18 @@ It also follows the shape of the official `neo4j/mcp` server by exposing schema 
 
 ## What is included
 
-- A FastAPI application with REST endpoints for schema lookup, read queries, write queries, and memory retrieval.
+- A FastAPI application with REST endpoints for per-session Neo4j connection setup, schema lookup, read queries, write queries, and memory retrieval.
 - A FastMCP server mounted inside the FastAPI app at `/mcp-server/mcp/`.
 - A disk-backed runtime memory store for oversized or always-persisted tool outputs.
 - Session-scoped runtime memory so pointers can only be resolved within the originating session.
+- An in-memory session registry so each client session maintains its own Neo4j connection details.
 - Mirrored Neo4j tools:
+  - `configure-neo4j-session`
+  - `get-neo4j-session-status`
+  - `disconnect-neo4j-session`
   - `get-schema`
   - `read-cypher`
-  - `write-cypher` when `NEO4J_READ_ONLY=false`
+  - `write-cypher`
   - `describe-memory`
   - `retrieve-final-answer-from-memory`
   - `slice-memory-list`
@@ -36,16 +40,17 @@ src/neo4j_memory_mcp/
 Copy `.env.example` to `.env` and set:
 
 ```env
-NEO4J_URI=bolt://localhost:7687
-NEO4J_USERNAME=neo4j
-NEO4J_PASSWORD=password
-NEO4J_DATABASE=neo4j
-NEO4J_READ_ONLY=true
+NEO4J_DEFAULT_DATABASE=neo4j
+NEO4J_DEFAULT_READ_ONLY=true
+NEO4J_FETCH_SIZE=1000
+NEO4J_QUERY_TIMEOUT_SECONDS=30
 ```
+
+The server no longer stores a single Neo4j connection in its environment. Clients provide connection details per session through REST or MCP and the server keeps them in memory for the life of that session.
 
 `NEO4J_MEMORY_ALWAYS_STORE=true` keeps the interaction aligned with the paper by returning pointers for tool outputs instead of raw payloads.
 
-All memory-backed endpoints require a session identifier. For REST calls, send `X-Session-Id` with a value that uses only letters, numbers, `.`, `_`, or `-`.
+The server issues an opaque session token when a client connects. For REST calls after that, send it in `X-Session-Token`.
 
 ## Startup guide
 
@@ -59,14 +64,13 @@ pip install -e .
 cp .env.example .env
 ```
 
-Edit `.env` and set your real Neo4j connection values. At minimum:
+Edit `.env` if you want to override defaults for database name, read-only mode, fetch size, or query timeout:
 
 ```env
-NEO4J_URI=bolt://localhost:7687
-NEO4J_USERNAME=neo4j
-NEO4J_PASSWORD=your-password
-NEO4J_DATABASE=neo4j
-NEO4J_READ_ONLY=true
+NEO4J_DEFAULT_DATABASE=neo4j
+NEO4J_DEFAULT_READ_ONLY=true
+NEO4J_FETCH_SIZE=1000
+NEO4J_QUERY_TIMEOUT_SECONDS=30
 ```
 
 Then start the server:
@@ -91,7 +95,8 @@ You can also start it with the module entrypoint inside the virtual environment:
 After startup, check:
 
 - Health: `http://localhost:8000/api/health`
-- Schema: `http://localhost:8000/api/schema`
+- Session connect: `POST http://localhost:8000/api/session/connect`
+- Schema: `GET http://localhost:8000/api/schema`
 - MCP transport: `http://localhost:8000/mcp-server/mcp/`
 
 ## Endpoints
@@ -99,21 +104,28 @@ After startup, check:
 Endpoints:
 
 - REST API health: `GET /api/health`
-- REST schema: `GET /api/schema` with `X-Session-Id`
-- REST read query: `POST /api/query/read` with `X-Session-Id`
-- REST memory fetch: `GET /api/memory/{memory_path}` with `X-Session-Id`
+- REST session connect: `POST /api/session/connect` returns `session_token`
+- REST session status: `GET /api/session/status` with `X-Session-Token`
+- REST session disconnect: `POST /api/session/disconnect` with `X-Session-Token`
+- REST schema: `GET /api/schema` with `X-Session-Token`
+- REST read query: `POST /api/query/read` with `X-Session-Token`
+- REST write query: `POST /api/query/write` with `X-Session-Token`
+- REST memory fetch: `GET /api/memory/{memory_path}` with `X-Session-Token`
 - MCP transport: `/mcp-server/mcp/`
 
 ## How the paper maps to this code
 
 1. Input inspection: `MemoryStore.resolve_if_pointer()` detects whether a tool argument is a memory path and resolves it before the underlying function runs, but only inside the current session namespace.
 2. Original tool behavior: `Neo4jService` contains the plain schema and Cypher operations.
-3. Post-processing and memory path return: `AppContext.mirrored_call()` stores results and returns pointer metadata instead of large raw payloads.
-4. Final answer retrieval: `retrieve-final-answer-from-memory` and `GET /api/memory/{memory_path}` return the stored result when explicitly requested within the same session that created it.
+3. Session binding: `SessionManager` mints opaque session tokens and keeps Neo4j connection settings and drivers per token, without writing credentials to disk.
+4. Post-processing and memory path return: `AppContext.mirrored_call()` stores results and returns pointer metadata instead of large raw payloads.
+5. Final answer retrieval: `retrieve-final-answer-from-memory` and `GET /api/memory/{memory_path}` return the stored result when explicitly requested within the same session that created it.
 
 ## Notes
 
 - The read-only Cypher guard is intentionally conservative and blocks common write, admin, schema, APOC mutation, and `PROFILE` statements.
+- Neo4j passwords are only accepted during session configuration and are kept in process memory, not in the runtime memory store or API responses.
+- Session tokens are server-generated rather than client-chosen, which avoids accidental collisions and makes token guessing materially harder.
 - `get-schema` uses `apoc.meta.schema()`, matching the official Neo4j MCP server prerequisite that APOC is installed.
 - For very large list results, `slice-memory-list` lets the client pull back a window without re-running the query.
 - Memory is namespaced per session under the runtime-memory directory, so one session cannot resolve another session's pointers.

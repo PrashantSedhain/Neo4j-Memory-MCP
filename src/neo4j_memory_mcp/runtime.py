@@ -5,14 +5,14 @@ from typing import Any, Callable
 
 from .config import Settings
 from .memory import MemoryStore, StoredValue
-from .neo4j_service import Neo4jService
+from .session_manager import SessionManager
 
 
 @dataclass(slots=True)
 class AppContext:
     settings: Settings
     memory_store: MemoryStore
-    neo4j: Neo4jService
+    session_manager: SessionManager
 
     def mirrored_call(
         self,
@@ -40,12 +40,5 @@ def build_context() -> AppContext:
         root_dir=settings.neo4j_memory_dir,
         inline_limit_bytes=settings.neo4j_memory_inline_limit_bytes,
     )
-    neo4j = Neo4jService(
-        uri=settings.neo4j_uri,
-        username=settings.neo4j_username,
-        password=settings.neo4j_password,
-        database=settings.neo4j_database,
-        fetch_size=settings.neo4j_fetch_size,
-        query_timeout_seconds=settings.neo4j_query_timeout_seconds,
-    )
-    return AppContext(settings=settings, memory_store=memory_store, neo4j=neo4j)
+    session_manager = SessionManager()
+    return AppContext(settings=settings, memory_store=memory_store, session_manager=session_manager)

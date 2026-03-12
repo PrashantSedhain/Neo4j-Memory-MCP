@@ -8,6 +8,32 @@ class QueryRequest(BaseModel):
     parameters: dict[str, Any] = Field(default_factory=dict)
 
 
+class SessionConnectRequest(BaseModel):
+    uri: str
+    username: str
+    password: str
+    database: str | None = None
+    read_only: bool | None = None
+    fetch_size: int | None = None
+    query_timeout_seconds: int | None = None
+
+
+class SessionConnectionResponse(BaseModel):
+    session_token: str
+    connected: bool
+    uri: str
+    username: str
+    database: str
+    read_only: bool
+    fetch_size: int
+    query_timeout_seconds: int
+
+
+class SessionDisconnectResponse(BaseModel):
+    session_token: str
+    disconnected: bool
+
+
 class QueryResponse(BaseModel):
     mode: str
     stored: bool
@@ -29,5 +55,4 @@ class MemoryEntryResponse(BaseModel):
 
 class HealthResponse(BaseModel):
     status: str
-    database: str
-    read_only: bool
+    configured_sessions: int
